@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Us 💬</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+  <style>
+    body {
+      margin:0;
+      font-family: Arial, sans-serif;
+      background:#0b141a;
+      color:white;
+    }
+
+    #login {
+      display:flex;
+      flex-direction:column;
+      justify-content:center;
+      align-items:center;
+      height:100vh;
+      gap:15px;
+    }
+
+    #login input {
+      padding:12px;
+      border-radius:20px;
+      border:none;
+      width:200px;
+      text-align:center;
+    }
+
+    #login button {
+      padding:10px 20px;
+      border:none;
+      border-radius:20px;
+      background:#00a884;
+      color:white;
+      cursor:pointer;
+    }
+
+    #app { display:none; }
+
+    .header {
+      background:#202c33;
+      padding:12px;
+      display:flex;
+      align-items:center;
+      font-weight:bold;
+    }
+
+    #chat {
+      height: calc(100vh - 110px);
+      overflow-y:auto;
+      padding:10px;
+      display:flex;
+      flex-direction:column;
+    }
+
+    .msg {
+      max-width:70%;
+      padding:8px 12px;
+      margin:5px;
+      border-radius:8px;
+      font-size:14px;
+    }
+
+    .me {
+      background:#005c4b;
+      align-self:flex-end;
+    }
+
+    .her {
+      background:#202c33;
+      align-self:flex-start;
+    }
+
+    .time {
+      font-size:10px;
+      opacity:0.7;
+      text-align:right;
+      margin-top:3px;
+    }
+
+    .inputBox {
+      display:flex;
+      padding:10px;
+      background:#202c33;
+      position:fixed;
+      bottom:0;
+      width:100%;
+    }
+
+    .inputBox input {
+      flex:1;
+      padding:10px;
+      border-radius:20px;
+      border:none;
+      outline:none;
+    }
+
+    .inputBox button {
+      margin-left:10px;
+      background:#00a884;
+      border:none;
+      color:white;
+      padding:10px 15px;
+      border-radius:50%;
+      cursor:pointer;
+    }
+  </style>
+</head>
+
+<body>
+
+<div id="login">
+  <h2>Private Chat 💬</h2>
+  <input id="nameInput" placeholder="Name" />
+  <input id="passInput" type="password" placeholder="Password" />
+  <button onclick="login()">Enter</button>
+</div>
+
+<div id="app">
+  <div class="header">🟢 <span id="name"></span></div>
+  <div id="chat"></div>
+
+  <div class="inputBox">
+    <input id="msg" placeholder="Message..." />
+    <button onclick="send()">➤</button>
+  </div>
+</div>
+
+<script type="module">
+import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js/+esm'
+
+const supabase = createClient(
+  'https://qlxfhkgxkuyxveydrsrz.supabase.co',
+  'sb_publishable_-M399cpTf0FmLdZKtinMqg_wvjNt-CL'
+)
+
+const users = {
+  "mansimar": "0710",
+  "shubhi": "2612"
+}
+
+let sender = null
+
+function getOtherUser() {
+  return sender === "mansimar" ? "shubhi" : "mansimar"
+}
+
+// LOGIN
+window.login = async () => {
+  const name = document.getElementById("nameInput").value.trim()
+  const pass = document.getElementById("passInput").value.trim()
+
+  if (users[name] !== pass) {
+    alert("Wrong credentials")
+    return
+  }
+
+  sender = name
+
+  document.getElementById("login").style.display = "none"
+  document.getElementById("app").style.display = "block"
+
+  startPresence()
+  startChat()
+  startTypingListener()
+}
+
+// 🔥 PRESENCE SYSTEM
+async function startPresence() {
+
+  await supabase.from('presence').upsert({
+    username: sender,
+    online: true,
+    last_seen: new Date()
+  })
+
+  window.addEventListener("beforeunload", async () => {
+    await supabase.from('presence').upsert({
+      username: sender,
+      online: false,
+      last_seen: new Date()
+    })
+  })
+
+  // listen for other user presence
+  supabase
+    .channel('presence-channel')
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'presence' },
+      payload => {
+
+        const other = getOtherUser()
+
+        if (payload.new.username === other) {
+          if (payload.new.online) {
+            updateHeader("online")
+          } else {
+            const time = new Date(payload.new.last_seen)
+              .toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'})
+            updateHeader("last seen " + time)
+          }
+        }
+      }
+    )
+    .subscribe()
+}
+
+// HEADER
+function updateHeader(status = "") {
+  const name =
+    sender === "mansimar" ? "Shubhi 💚" : "Mansimar 💙"
+
+  document.getElementById("name").textContent =
+    status ? `${name} • ${status}` : name
+}
+
+// CHAT
+async function startChat() {
+
+  const { data } = await supabase
+    .from('messages')
+    .select('*')
+    .order('id')
+
+  data.forEach(addMessage)
+
+  await supabase
+    .from('messages')
+    .update({ seen: true })
+    .neq('sender', sender)
+
+  supabase
+    .channel('chat-channel')
+    .on(
+      'postgres_changes',
+      { event: 'INSERT', schema: 'public', table: 'messages' },
+      payload => {
+
+        if (payload.new.sender !== sender) {
+          addMessage(payload.new)
+
+          supabase
+            .from('messages')
+            .update({ seen: true })
+            .eq('id', payload.new.id)
+        }
+      }
+    )
+    .subscribe()
+}
+
+// ADD MESSAGE (BLUE TICKS)
+function addMessage(m) {
+  const div = document.createElement('div')
+  div.className = 'msg ' + (m.sender === sender ? 'me' : 'her')
+
+  const text = document.createElement('div')
+  text.textContent = m.text
+
+  const time = document.createElement('div')
+  time.className = 'time'
+
+  let tick = ''
+  if (m.sender === sender) {
+    if (m.seen) {
+      tick = ' ✓✓' // blue visually implied
+    } else {
+      tick = ' ✓'
+    }
+  }
+
+  time.textContent =
+    new Date(m.created_at).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'}) + tick
+
+  div.appendChild(text)
+  div.appendChild(time)
+
+  document.getElementById('chat').appendChild(div)
+  document.getElementById('chat').scrollTop = 999999
+}
+
+// SEND
+window.send = async () => {
+  const input = document.getElementById('msg')
+  const text = input.value.trim()
+  if (!text) return
+
+  const { data } = await supabase
+    .from('messages')
+    .insert({ sender, text, seen: false })
+    .select()
+
+  addMessage(data[0])
+
+  input.value = ''
+}
+
+// ENTER KEY
+document.addEventListener("keypress", function(e) {
+  if (e.key === "Enter" && sender) send()
+})
+
+// TYPING
+let typingTimeout
+
+document.getElementById("msg").addEventListener("input", async () => {
+
+  if (!sender) return
+
+  await supabase.from('typing').upsert({
+    username: sender,
+    typing: true
+  })
+
+  clearTimeout(typingTimeout)
+
+  typingTimeout = setTimeout(async () => {
+    await supabase.from('typing').upsert({
+      username: sender,
+      typing: false
+    })
+  }, 1500)
+})
+
+// TYPING LISTENER
+function startTypingListener() {
+  supabase
+    .channel('typing-channel')
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'typing' },
+      payload => {
+
+        const other = getOtherUser()
+
+        if (payload.new.username === other && payload.new.typing) {
+          updateHeader("typing...")
+        } else {
+          updateHeader()
+        }
+      }
+    )
+    .subscribe()
+}
+
+</script>
+
+</body>
+</html>
